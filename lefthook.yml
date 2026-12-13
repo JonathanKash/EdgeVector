@@ -1,0 +1,26 @@
+# Git hooks for every agent and for you (Claude, Codex, plain git).
+# lefthook runs these through Git's sh on Windows. Skip once: LEFTHOOK_EXCLUDE=osv git push (or git push --no-verify).
+# No formatter: the repo has no .clang-format, prettier or ruff config.
+pre-commit:
+  commands:
+    secrets:
+      run: gitleaks git --staged --redact --no-banner
+
+pre-push:
+  commands:
+    checks:
+      # Debug suite only (-Wall -Wextra -Werror, asserts on); CI also runs release, sanitizers, other compilers.
+      # CMake is not used: CMakeLists.txt refuses MSVC. MinGW ships mingw32-make, not make.
+      run: |
+        m=$(command -v make || command -v mingw32-make) || { echo "make not found"; exit 1; }
+        "$m" -C tests run
+    osv:
+      run: |
+        locks=$(git ls-files '*uv.lock' '*poetry.lock' '*requirements*.txt' '*package-lock.json' '*pnpm-lock.yaml' '*yarn.lock' '*Cargo.lock' '*go.sum')
+        test -n "$locks" || exit 0
+        osv-scanner scan source $(printf -- '--lockfile=%s ' $locks)
+    workflows:
+      # zizmor already reports 27 findings on main (unpinned actions etc.): warn-only until fixed. actionlint still blocks.
+      run: |
+        set -- .github/workflows/*.y*ml; test -e "$1" || exit 0
+        actionlint && { zizmor --no-progress .github/workflows || echo "WARN: zizmor findings (not blocking yet, see chore/workflow-hooks commit)"; }
